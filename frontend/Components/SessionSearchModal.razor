@@ -1,0 +1,322 @@
+﻿@using Blazor_chat_analysis.Models
+@inject ApiService Api
+@inject NavigationManager NavigationManager
+
+<Modal @ref="ModalRef" Size="ModalSize.Large" Closing="@OnModalClosing">
+    <ModalContent Centered>
+        <ModalHeader>
+            <ModalTitle>Пошук сесії</ModalTitle>
+        </ModalHeader>
+
+        <ModalBody>
+            <TextEdit Placeholder="Введіть назву сесії..."
+            Text="@SearchQuery"
+            TextChanged="OnSearchChanged"/>
+            <br/>
+            <Margin Margin="Margin.Is3">
+                @if (FilteredSessions.Any())
+                {
+                    <div style="max-height: 300px; overflow-y: auto;">
+                        <ListGroup>
+                            @foreach (var session in FilteredSessions)
+                            {
+                                <ListGroupItem>
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <div>
+                                            <strong>@session.FileName</strong><br />
+                                            <small>@session.UploadTime.ToString("g")</small>
+                                        </div>
+                                        <div class="d-flex gap-2">
+                                            <Button Color="Color.Light" Size="Size.Small" Clicked="@(() => SelectSession(session))">Обрати</Button>
+                                            <Button Color="Color.Danger" Size="Size.Small" Clicked="@(() => PrepareDeleteSession(session))">Видалити</Button>
+                                        </div>
+                                    </div>
+                                </ListGroupItem>
+                            }
+                        </ListGroup>
+                    </div>
+                }
+                else if (!string.IsNullOrWhiteSpace(SearchQuery))
+                {
+                    <p class="text-muted">Нічого не знайдено</p>
+                }
+            </Margin>
+
+            @* Якщо обрали сесію для доступу *@
+            @if (SelectedSession != null && !IsDeleting)
+            {
+                <Field>
+                    <FieldLabel>Пароль до сесії "@SelectedSession.FileName":</FieldLabel>
+                    <FieldBody>
+                        <Addons>
+                            <Addon>
+                                <TextEdit @bind-Text=SessionPassword
+                                Role="@accessPasswordInputType"
+                                Placeholder="Введіть пароль" />
+                            </Addon>
+                            <Addon>
+                                <Button Color="Color.Secondary" Clicked="ToggleAccessPasswordVisibility">
+                                    <Icon Name="@accessPasswordIcon" />
+                                </Button>
+                            </Addon>
+                        </Addons>
+                    </FieldBody>
+                </Field>
+
+
+                <Button Color="Color.Primary" Clicked="ConfirmSessionAccess">🔐 Перевірити пароль</Button>
+                <Button Color="Color.Secondary" Clicked="CancelSessionAccess">Скасувати</Button>
+
+                @if (!string.IsNullOrEmpty(SessionPasswordStatus))
+                {
+                    <p class="@($"mt-2 text-{PasswordStatusClass}")">@SessionPasswordStatus</p>
+                }
+
+                @if (IsPasswordValid)
+                {
+                    <div class="mt-3 d-flex justify-content-between">
+                        <Button Color="Color.Success" Clicked="GoToMessages">📩 Повідомлення</Button>
+                        <Button Color="Color.Success" Clicked="GoToSessionCharts">📊 Графіки</Button>
+                        <Button Color="Color.Success" Clicked="GoToUsersCharts">👥 Аналіз розмовників</Button>
+                    </div>
+                }
+            }
+
+            @* Якщо обрали сесію для видалення *@
+            @if (IsDeleting && SelectedSession != null)
+            {
+                <Field>
+                    <FieldLabel>Пароль для видалення сесії "@SelectedSession.FileName":</FieldLabel>
+                    <FieldBody>
+                        <Addons>
+                            <Addon>
+                                <TextEdit @bind-Text=DeletePassword
+                                Role="@passwordInputType"
+                                Placeholder="Введіть пароль" />
+                            </Addon>
+                            <Addon>
+                                <Button Color="Color.Secondary" Clicked="TogglePasswordVisibility">
+                                    <Icon Name="@passwordIcon" />
+                                </Button>
+                            </Addon>
+                        </Addons>
+                    </FieldBody>
+                </Field>
+
+                <Button Color="Color.Danger" Clicked="ConfirmDeleteSession">🗑️ Підтвердити видалення</Button>
+                <Button Color="Color.Secondary" Class="ms-2" Clicked="CancelDelete">Скасувати</Button>
+            }
+
+        </ModalBody>
+
+        <ModalFooter>
+            @if (!string.IsNullOrEmpty(DeleteStatus))
+            {
+                <p class="@($"mt-2 text-{DeleteStatusClass}")">@DeleteStatus</p>
+            }
+            <Button Color="Color.Dark" Outline Clicked="CloseModal">Закрити</Button>
+        </ModalFooter>
+    </ModalContent>
+</Modal>
+
+@code {
+    private string SearchQuery = string.Empty;
+    private Modal ModalRef;
+    private List<SessionDto> AllSessions = new();
+    private List<SessionDto> FilteredSessions = new();
+    private SessionDto? SelectedSession = null;
+    private string SessionPassword = string.Empty;
+    private string SessionPasswordStatus = string.Empty;
+    private bool IsPasswordValid = false;
+    private string PasswordStatusClass = "danger";
+
+    // Для видалення
+    private bool IsDeleting = false;
+    private string DeletePassword = string.Empty;
+    private string DeleteStatus = string.Empty;
+    private string DeleteStatusClass = "danger";
+
+    private TextRole accessPasswordInputType = TextRole.Password;
+    private IconName accessPasswordIcon => accessPasswordInputType == TextRole.Password ? IconName.Eye : IconName.EyeSlash;
+    private TextRole passwordInputType = TextRole.Password;
+    private IconName passwordIcon => passwordInputType == TextRole.Password ? IconName.Eye : IconName.EyeSlash;
+
+    private void ToggleAccessPasswordVisibility()
+    {
+        accessPasswordInputType = accessPasswordInputType == TextRole.Password
+            ? TextRole.Text
+            : TextRole.Password;
+    }
+
+    private void TogglePasswordVisibility()
+    {
+        passwordInputType = passwordInputType == TextRole.Password
+            ? TextRole.Text
+            : TextRole.Password;
+    }
+
+    public async Task ShowAsync()
+    {
+        AllSessions = await Api.GetAllSessionsAsync();
+        FilteredSessions = AllSessions;
+        await ModalRef.Show();
+    }
+
+    private Task OnSearchChanged(string value)
+    {
+        SearchQuery = value;
+        FilterSessions();
+        return Task.CompletedTask;
+    }
+
+    private void FilterSessions()
+    {
+        if (string.IsNullOrWhiteSpace(SearchQuery))
+            FilteredSessions = AllSessions;
+        else
+            FilteredSessions = AllSessions
+                .Where(s => s.FileName.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+    }
+
+    private void SelectSession(SessionDto session)
+    {
+        DeleteStatus = string.Empty;
+        SelectedSession = session;
+        SessionPassword = string.Empty;
+        SessionPasswordStatus = string.Empty;
+        IsPasswordValid = false;
+        IsDeleting = false; // Вимикаємо режим видалення
+    }
+
+    private void PrepareDeleteSession(SessionDto session)
+    {
+        SelectedSession = session;
+        DeletePassword = string.Empty;
+        DeleteStatus = string.Empty;
+        IsDeleting = true;
+        SessionPasswordStatus = string.Empty;
+        IsPasswordValid = false;
+    }
+
+    private async Task ConfirmSessionAccess()
+    {
+        if (SelectedSession == null || string.IsNullOrWhiteSpace(SessionPassword))
+        {
+            SessionPasswordStatus = "❌ Введіть пароль";
+            PasswordStatusClass = "danger";
+            return;
+        }
+
+        bool isValid = await Api.CheckSessionPasswordAsync(SelectedSession.Id, SessionPassword);
+        if (isValid)
+        {
+            SessionPasswordStatus = "✅ Пароль вірний";
+            PasswordStatusClass = "success";
+            IsPasswordValid = true;
+        }
+        else
+        {
+            SessionPasswordStatus = "❌ Невірний пароль";
+            PasswordStatusClass = "danger";
+        }
+    }
+
+    private async Task ConfirmDeleteSession()
+    {
+        if (SelectedSession == null || string.IsNullOrWhiteSpace(DeletePassword))
+        {
+            DeleteStatus = "❌ Введіть пароль для видалення";
+            DeleteStatusClass = "danger";
+            return;
+        }
+
+        bool isValid = await Api.CheckSessionPasswordAsync(SelectedSession.Id, DeletePassword);
+        if (!isValid)
+        {
+            DeleteStatus = "❌ Невірний пароль";
+            DeleteStatusClass = "danger";
+            return;
+        }
+
+        try
+        {
+            var (fileName, uploadTime) = await Api.DeleteSessionAsync(SelectedSession.Id);
+            DeleteStatus = $"✅ Сесію \"{fileName}\" видалено";
+            DeleteStatusClass = "success";
+
+            // Оновити списки сесій після видалення
+            AllSessions = await Api.GetAllSessionsAsync();
+            FilteredSessions = AllSessions;
+            SelectedSession = null;
+            DeletePassword = string.Empty;
+            IsDeleting = false;
+        }
+        catch (Exception ex)
+        {
+            DeleteStatus = $"❌ Помилка видалення: {ex.Message}";
+            DeleteStatusClass = "danger";
+        }
+    }
+
+    private void CancelDelete()
+    {
+        IsDeleting = false;
+        DeletePassword = string.Empty;
+        DeleteStatus = string.Empty;
+        SelectedSession = null;
+    }
+
+    private void CancelSessionAccess()
+    {
+        SelectedSession = null;
+        SessionPassword = string.Empty;
+        SessionPasswordStatus = string.Empty;
+        IsPasswordValid = false;
+    }
+
+    private void GoToMessages()
+    {
+        if (SelectedSession != null)
+            NavigationManager.NavigateTo($"/messages/session/{SelectedSession.Id}");
+    }
+
+    private void GoToSessionCharts()
+    {
+        if (SelectedSession != null)
+            NavigationManager.NavigateTo($"/charts/session/{SelectedSession.Id}", forceLoad: true);
+    }
+
+    private void GoToUsersCharts()
+    {
+        if (SelectedSession != null)
+            NavigationManager.NavigateTo($"/user-analysis/session/{SelectedSession.Id}", forceLoad: true);
+    }
+
+    private Task OnModalClosing(ModalClosingEventArgs e)
+    {
+        OllClose();
+        return Task.CompletedTask;
+    }
+
+    private void CloseModal()
+    {
+        OllClose();
+        ModalRef.Hide();
+    }
+
+    private void OllClose()
+    {
+        SearchQuery = string.Empty;
+        FilteredSessions = AllSessions;
+        SelectedSession = null;
+        SessionPassword = string.Empty;
+        SessionPasswordStatus = string.Empty;
+        IsPasswordValid = false;
+
+        IsDeleting = false;
+        DeletePassword = string.Empty;
+        DeleteStatus = string.Empty;
+    }
+}
+

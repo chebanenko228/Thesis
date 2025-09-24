@@ -1,0 +1,95 @@
+﻿@page "/messages/session/{SessionId:int}"
+@inject ApiService Api
+@inject NavigationManager Nav
+
+<div class="container my-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2>Повідомлення сесії</h2>
+        <div class="btn-group">
+            <button class="btn btn-primary" @onclick="@(() => Nav.NavigateTo("/"))">
+                Завантажити інший файл
+            </button>
+            <button class="btn btn-info" @onclick="@(() => Nav.NavigateTo($"/charts/session/{SessionId}", forceLoad: true))">
+                Перейти до графіків
+            </button>
+            <button class="btn btn-info" @onclick="@(() => Nav.NavigateTo($"/user-analysis/session/{SessionId}", forceLoad: true))">
+                Аналіз користувачів
+            </button>
+        </div>
+    </div>
+
+    @if (messages == null)
+    {
+        <div class="alert alert-info" role="alert">
+            Завантаження...
+        </div>
+    }
+    else if (messages.Count == 0)
+    {
+        <div class="alert alert-warning" role="alert">
+            Повідомлень немає.
+        </div>
+    }
+    else
+    {
+        <div class="mb-4">
+            <h3 class="text-center mb-3">Найчастіші слова в сесії</h3>
+            <p class="text-center text-muted">Загальна кількість слів: <strong>@topWords.TotalWords</strong></p>
+            <ul class="list-group list-group-flush mb-4">
+                @foreach (var word in topWords.TopWords)
+                {
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span>@word.Word</span>
+                        <span class="badge bg-secondary rounded-pill">@word.Count</span>
+                    </li>
+                }
+            </ul>
+        </div>
+
+        <h3 class="text-center">Усі повідомлення</h3>
+        <div class="table-responsive">
+            <table class="table table-striped table-hover align-middle">
+                <thead class="table-dark">
+                    <tr>
+                        <th>Імʼя</th>
+                        <th>Текст</th>
+                        <th>Дата</th>
+                        <th>Оцінка NLP</th>
+                        <th>Оцінка Llama 3</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in messages)
+                    {
+                        <tr>
+                            <td>@m.UserName</td>
+                            <td style="max-width: 300px; word-wrap: break-word;">@m.Text</td>
+                            <td>@m.Timestamp.ToLocalTime().ToString("g")</td>
+                            <td>@m.NLPSentiment</td>
+                            <td>@m.Llama3Sentiment</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int SessionId { get; set; }
+    TopWordsResponse topWords = new();
+    List<MessageDto> messages = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            messages = await Api.GetMessagesBySession(SessionId);
+            topWords = await Api.GetTopWordsAsync(SessionId);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"❌ Помилка при завантаженні повідомлень для сесії {SessionId}: {ex.Message}");
+        }
+    }
+}

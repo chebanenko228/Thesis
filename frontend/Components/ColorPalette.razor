@@ -1,0 +1,36 @@
+﻿@using Blazor_chat_analysis.Models
+
+<div class="color-palette">
+    @foreach (var point in Colors.OrderBy(p => p.Date))
+    {
+        <div class="color-block"
+             title="@($"{point.Date:yyyy-MM-dd}, Інтенсивність: {point.Intensity:0.00}")"
+             style="background-color: @GetRgbaColor(point.Color, point.Intensity);" />
+    }
+</div>
+
+@code {
+    [Parameter] public List<SentimentColorPoint> Colors { get; set; } = new();
+
+    private string GetRgbaColor(string? hexColor, double intensity)
+    {
+        if (string.IsNullOrWhiteSpace(hexColor) || !hexColor.StartsWith("#"))
+            return "rgba(0,0,0,0.1)"; // запасний варіант
+
+        // Видаляємо #
+        hexColor = hexColor.TrimStart('#');
+
+        // Парсимо кольори
+        if (hexColor.Length == 6)
+        {
+            var r = int.Parse(hexColor.Substring(0, 2), System.Globalization.NumberStyles.HexNumber);
+            var g = int.Parse(hexColor.Substring(2, 2), System.Globalization.NumberStyles.HexNumber);
+            var b = int.Parse(hexColor.Substring(4, 2), System.Globalization.NumberStyles.HexNumber);
+
+            // intensity: 0.0 (прозорий), 1.0 (насичений)
+            return $"rgba({r},{g},{b},{intensity.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)})";
+        }
+
+        return "rgba(0,0,0,0.1)";
+    }
+}

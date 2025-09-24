@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+sqlalchemy
+pydantic
+requests
+transformers
+torch
+python-multipart
+aiofiles
+tiktoken
+protobuf
+sentencepiece
+httpx

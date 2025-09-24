@@ -1,0 +1,121 @@
+﻿@using Blazorise.Charts
+@inject ApiService Api
+@using Blazor_chat_analysis.Models
+
+<Modal @ref="ModalRef" Size="ModalSize.Large" Closing="@OnModalClosing">
+    <ModalContent Centered>
+        <ModalHeader>Графік часу обробки</ModalHeader>
+        <ModalBody>
+            @if (!data.Any())
+            {
+                <p>Дані відсутні.</p>
+            }
+            else
+            {
+                <LineChart TItem="double"
+                           @ref="lineChart"
+                           Hovered="HandlePointHover" />
+
+                <div class="mt-4" style="min-height: 250px;">
+                    @* мінімальна висота для запобігання стрибків *@
+                    <Card>
+                        <CardHeader>
+                            <strong>Вибрана сесія:</strong>
+                        </CardHeader>
+                        <CardBody>
+                            @if (hoveredPoint != null)
+                            {
+                                <ListGroup Flush>
+                                    <ListGroupItem Color="Color.Warning"><b>Назва:</b> @hoveredPoint.SessionName</ListGroupItem>
+                                    <ListGroupItem Color="Color.Warning"><b>Кількість повідомлень:</b> @hoveredPoint.MessageCount</ListGroupItem>
+                                    <ListGroupItem Color="Color.Warning"><b>Тип обробки:</b> @hoveredPoint.ProcessingType</ListGroupItem>
+                                    <ListGroupItem Color="Color.Warning"><b>Час обробки:</b> @hoveredPoint.ProcessingTime сек</ListGroupItem>
+                                </ListGroup>
+                            }
+                            else
+                            {
+                                <p class="text-muted">Наведіть на точку графіка для перегляду деталей.</p>
+                            }
+                        </CardBody>
+                    </Card>
+                </div>
+            }
+        </ModalBody>
+        <ModalFooter>
+            <Button Color="Color.Dark" Outline Clicked="CloseModal">Закрити</Button>
+        </ModalFooter>
+    </ModalContent>
+</Modal>
+
+
+@code {
+    private Modal ModalRef;
+    private LineChart<double>? lineChart;
+    private List<SessionAnalytics> data = new();
+
+    private SessionAnalytics? hoveredPoint = null;
+
+    public async Task ShowAsync()
+    {
+        try
+        {
+            data = await Api.GetSessionAnalyticsAsync();
+            await ModalRef.Show();
+            await LoadChartAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Помилка при завантаженні даних: {ex.Message}");
+        }
+    }
+
+    private async Task LoadChartAsync()
+    {
+        if (lineChart == null || !data.Any())
+            return;
+
+        await lineChart.Clear();
+
+        // Вісь X - кількість повідомлень (в рядках)
+        var labels = data.Select(d => d.MessageCount.ToString()).ToList();
+
+        var dataset = new LineChartDataset<double>
+            {
+                Label = "Час обробки (сек)",
+                Data = data.Select(d => d.ProcessingTime).ToList(),
+                BackgroundColor = "rgba(75, 192, 192, 0.2)",
+                BorderColor = "rgba(75, 192, 192, 1)",
+                Fill = true,
+                PointHoverBackgroundColor = "rgba(75, 192, 192, 1)",
+                PointHoverBorderColor = "rgba(220, 220, 220, 1)"
+            };
+
+        await lineChart.AddLabelsDatasetsAndUpdate(labels, dataset);
+    }
+
+    private Task HandlePointHover(ChartMouseEventArgs args)
+    {
+        if (args.DatasetIndex == 0 && args.Index < data.Count)
+        {
+            hoveredPoint = data[args.Index];
+        }
+        else
+        {
+            hoveredPoint = null;
+        }
+        StateHasChanged(); // Оновлюємо UI з даними про точку
+        return Task.CompletedTask;
+    }
+
+    private void CloseModal()
+    {
+        hoveredPoint = null;
+        ModalRef.Hide();
+    }
+
+    private Task OnModalClosing(ModalClosingEventArgs e)
+    {
+        hoveredPoint = null;
+        return Task.CompletedTask;
+    }
+}

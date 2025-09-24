@@ -1,0 +1,370 @@
+﻿@page "/"
+@inject ApiService Api
+@inject NavigationManager Nav
+@using Blazor_chat_analysis.Components
+@using System.Globalization;
+
+<h3 class="text-center mb-4">📥 Аналіз сентименту повідомлень чату з Telegram</h3>
+
+
+<div class="card p-4 mb-4 shadow-sm bg-light border-0">
+	<h5 class="mb-3">Інструкція із завантаження:</h5>
+
+	<div class="row align-items-center">
+		<!-- Ліва колонка: текст -->
+		<div class="col-md-6">
+			<ol class="ps-3">
+				<li>Відкрийте <strong>Telegram Desktop</strong> або <strong>Web</strong>.</li>
+				<li>Перейдіть до потрібного чату, натисніть <strong>⋮ Меню → Export chat history</strong>.</li>
+				<li>Змініть формат на <strong>JSON</strong>, інше без змін.</li>
+				<li>Натисніть <strong>Export</strong> і зачекайте завершення.</li>
+				<li>Після експорту зробіть назву файлу унікальною для ліпшого пошуку сесії</li>
+				<li>Завантажте файл на сайт й зробіть аналіз</li>
+			</ol>
+			<Button Color="Color.Primary" Clicked="()=> SearchModal.ShowAsync()">🔍 Знайти сесію</Button>
+			<Button Color="Color.Primary" Clicked="() => chartModal.ShowAsync()">Відкрити графік</Button>
+		</div>
+
+		<!-- Права колонка: підпис + зображення -->
+		<div class="col-md-6 text-center">
+			<div class="mb-2 fw-semibold">Вірні налаштування для завантаження</div>
+			<img src="images/telegram-export-example.png"
+			alt="Скріншот експорту чату з Telegram"
+			class="img-fluid rounded shadow"
+			style="max-height: 350px;" />
+		</div>
+	</div>
+
+	<!-- Форма завантаження -->
+	<div class="mt-4">
+		<InputFile OnChange="HandleFileSelected" MaxFileSize="@MaxFileSize" class="form-control" />
+	</div>
+</div>
+
+
+@if (!string.IsNullOrEmpty(Status))
+{
+	<div class="alert alert-info">@Status</div>
+}
+
+@if (AskPassword && !PasswordConfirmed)
+{
+	<div class="card bg-white border shadow-sm p-4 mb-3">
+		<h5>🔒 Введіть пароль до сесії</h5>
+		<p class="text-muted mb-2">
+			Пароль повинен містити щонайменше 8 символів, <strong>латиницею</strong>, <strong>великі літери</strong> та <strong>цифри</strong>.
+		</p>
+
+		<InputText class="form-control mb-2" @bind-Value="NewPassword" placeholder="Введіть пароль" />
+
+		@if (!string.IsNullOrEmpty(PasswordError))
+		{
+			<div class="text-danger">@PasswordError</div>
+		}
+
+		<button class="btn btn-primary mt-2" @onclick="SubmitPassword">Зберегти пароль</button>
+	</div>
+}
+
+
+@if (ShowProcessingButton)
+{
+	@if (AnswerUpload.Detail != null)
+	{
+		<div class="alert alert-success mt-3">
+			<strong>Примітка:</strong>@AnswerUpload.Detail
+		</div>
+		<div class="mt-3">
+			<button class="btn btn-success me-2" @onclick="GoToMessages">📄 Переглянути повідомлення</button>
+			<button class="btn btn-secondary" @onclick="GoToSessionCharts">📊 Переглянути графіки</button>
+			<button class="btn btn-secondary" @onclick="GoToUsersCharts">👥 Аналіз розмовників</button>
+			<button class="btn btn-warning" @onclick="EnablePasswordChange">🔄 Змінити пароль</button>
+		</div>
+	}
+	else
+	{
+		<div class="alert alert-success mt-3">
+			✅ Завантажено: <strong>@AnswerUpload.SavedMessages</strong> повідомлень до бази.
+		</div>
+
+		@if (!ForceNlpOnly)
+		{
+			<button class="btn btn-primary mt-3 me-2" @onclick="ProcessMessages">⚡ Швидка обробка</button>
+		}
+
+		<button class="btn btn-outline-primary mt-3" @onclick="ProcessMessagesFull">🧠 Повна обробка з часом</button>
+
+		@if (ForceNlpOnly)
+		{
+			<div class="alert alert-warning mt-2">
+				⚠️ Для файлів із понад <strong>1200</strong> повідомленнями доступна лише <strong>повна обробка (NLP)</strong>.
+			</div>
+		}
+	}
+}
+
+
+@if (Progress is not null)
+{
+	<div class="mt-4 mx-auto" style="max-width: 700px;">
+		@if (Progress.Mode == "fast")
+		{
+			<div class="alert alert-info">
+				<div class="mb-2">
+					⚡ Швидка обробка: @Progress.Processed / @Progress.Total
+				</div>
+
+				<div class="d-flex align-items-center gap-2 flex-wrap">
+					<div class="progress flex-grow-1" style="max-width: 600px; height: 1.5rem;">
+						<div class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+						role="progressbar"
+						style="width:@(Progress.Percent?.ToString("0.##", CultureInfo.InvariantCulture) + "%")">
+						</div>
+					</div>
+					<div style="min-width: 60px; text-align: right;">
+						<strong>@Progress.Percent%</strong>
+					</div>
+				</div>
+			</div>
+		}
+		else if (Progress.Mode == "time")
+		{
+			<div class="alert alert-info">
+				@if (!ForceNlpOnly)
+				{
+					<div class="mb-2">
+						🦙 LLaMA: @Progress.LlamaProcessed / @Progress.Total
+					</div>
+					<div class="d-flex align-items-center gap-2 flex-wrap mb-3">
+						<div class="progress flex-grow-1" style="max-width: 600px; height: 1.5rem;">
+							<div class="progress-bar progress-bar-striped progress-bar-animated bg-warning"
+							role="progressbar"
+							style="width:@(Progress.LlamaPercent?.ToString("0.##", CultureInfo.InvariantCulture) + "%")">
+							</div>
+						</div>
+						<div style="min-width: 60px; text-align: right;">
+							<strong>@Progress.LlamaPercent%</strong>
+						</div>
+					</div>
+				}
+				<div class="mb-2">
+					🤖 NLP: @Progress.NlpProcessed / @Progress.Total
+				</div>
+				<div class="d-flex align-items-center gap-2 flex-wrap">
+					<div class="progress flex-grow-1" style="max-width: 600px; height: 1.5rem;">
+						<div class="progress-bar progress-bar-striped progress-bar-animated bg-primary"
+						role="progressbar"
+						style="width:@(Progress.NlpPercent?.ToString("0.##", CultureInfo.InvariantCulture) + "%")">
+						</div>
+					</div>
+					<div style="min-width: 60px; text-align: right;">
+						<strong>@Progress.NlpPercent%</strong>
+					</div>
+				</div>
+			</div>
+		}
+	</div>
+}
+
+
+@if (Analysis != null)
+{
+	<div class="alert alert-success mt-4">
+		✅ Оброблено <strong>@Analysis.UpdatedMessages</strong> з <strong>@Analysis.TotalMessages</strong> повідомлень.<br />
+		🕒 Час обробки: <strong>@Analysis.ElapsedSeconds сек.</strong><br />
+		❌ Пропущено порожніх: <strong>@Analysis.EmptyMessages</strong>
+	</div>
+	@if (Analysis?.LlamaSeconds != null && Analysis?.NLPSeconds != null)
+	{
+		<div class="alert alert-info mt-3">
+			🦙 LLaMA: <strong>@(Analysis.LlamaSeconds.Value) сек.</strong><br />
+			🧠 NLP: <strong>@(Analysis.NLPSeconds.Value) сек.</strong>
+		</div>
+	}
+	<div class="mt-3">
+		<button class="btn btn-success me-2" @onclick="GoToMessages">📄 Переглянути повідомлення</button>
+		<button class="btn btn-info" @onclick="GoToSessionCharts">📊 Переглянути графіки</button>
+		<button class="btn btn-info" @onclick="GoToUsersCharts">👥 Аналіз розмовників</button>
+	</div>
+}
+<SessionPasswordModal @ref="PasswordModal"
+					  FileName="@AnswerUpload?.FileName"
+					  Password="@NewPassword"
+					  UploadTime="@AnswerUpload?.UploadTime"
+					  OnClose="HandleModalClose" />
+
+<SessionSearchModal @ref="SearchModal" />
+
+<ProcessingTimeChart @ref="chartModal" />
+
+@code {
+	private const long MaxFileSize = 15 * 1024 * 1024; // 15 MB
+	private string? Status;
+	private bool ShowProcessingButton = false;
+	private int deletedCount = -1;
+	private AnalysisResult? Analysis;
+	private UploadResult? AnswerUpload;
+	private ProgressInfo? Progress;
+	private Timer? ProgressTimer;
+	private bool IsFullMode = false; // true, якщо повна обробка (llama → nlp)
+	private bool ForceNlpOnly = false;
+
+	private string? NewPassword;
+	private string? PasswordError;
+	private bool AskPassword = false;
+	private bool PasswordConfirmed = false;
+
+	private SessionSearchModal? SearchModal;
+	private SessionPasswordModal? PasswordModal;
+	private ProcessingTimeChart? chartModal;
+
+
+
+	private async Task HandleFileSelected(InputFileChangeEventArgs e)
+	{
+		try
+		{
+			deletedCount = await Api.CleanupUnprocessedSessionsAsync();
+			var file = e.File;
+
+			if (file.Size > MaxFileSize)
+			{
+				Status = $"❌ Файл перевищує допустимий розмір ({MaxFileSize / 1024 / 1024} МБ)";
+				return;
+			}
+
+			var content = new MultipartFormDataContent();
+			var stream = file.OpenReadStream(MaxFileSize); // обмеження
+			content.Add(new StreamContent(stream), "file", file.Name);
+
+			AnswerUpload = await Api.UploadFile(content);
+			Status = "✅ Файл успішно завантажено.";
+			Analysis = null;
+			AskPassword = false;
+			ShowProcessingButton = false;
+			PasswordConfirmed = false;
+			if (AnswerUpload.Detail == null)
+			{
+				AskPassword = true;
+				PasswordConfirmed = false;
+			}
+			else
+				ShowProcessingButton = true;
+
+			// Перевірка на кількість повідомлень
+			ForceNlpOnly = AnswerUpload.SavedMessages > 1200;
+		}
+		catch (Exception ex)
+		{
+			Status = $"❌ Внутрішня помилка: {ex.Message}";
+		}
+	}
+
+	private async Task RunAnalysis(Func<int, Task<AnalysisResult>> analysisFunc, bool mode)
+	{
+		try
+		{
+			Status = "";
+			IsFullMode = mode;
+			ShowProcessingButton = false;
+			await StartProgressPolling();
+			Analysis = await analysisFunc(AnswerUpload.SessionID);
+		}
+		catch (Exception ex)
+		{
+			Status = $"❌ Помилка: {ex.Message}";
+		}
+		finally
+		{
+			Progress = null;
+			ProgressTimer?.Dispose();
+		}
+	}
+
+	private Task ProcessMessages() =>
+		RunAnalysis(Api.RunAnalysisFast, false);
+
+	private Task ProcessMessagesFull()
+	{
+		if (ForceNlpOnly)
+			return RunAnalysis(Api.RunAnalysisOnlyNlp, true);
+		else
+			return RunAnalysis(Api.RunAnalysisTime, true);
+	}
+
+
+	private async Task StartProgressPolling()
+	{
+		ProgressTimer = new Timer(async _ =>
+		{
+			var result = await Api.GetProgressAsync(AnswerUpload.SessionID, IsFullMode ? "time" : "fast");
+			if (result is not null)
+			{
+				Progress = result;
+				InvokeAsync(StateHasChanged);
+			}
+		}, null, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+	}
+
+
+	private async Task SubmitPassword()
+	{
+		PasswordError = null;
+
+		var (success, errorMessage) = await Api.SubmitPassword(AnswerUpload!.SessionID, NewPassword!);
+
+		if (success)
+		{
+			Status = "🔐 Пароль успішно додано.";
+			AskPassword = false;
+			PasswordConfirmed = true;
+			ShowProcessingButton = true;
+			await PasswordModal?.ShowAsync();// ← показати модалку
+		}
+		else
+		{
+			PasswordError = $"❌ Помилка: {errorMessage}";
+		}
+	}
+
+	private void EnablePasswordChange()
+	{
+		AskPassword = true;
+		PasswordConfirmed = false;
+		Status = null;
+		PasswordError = null;
+		NewPassword = null;
+	}
+
+	private string FormatUploadTime(string? uploadTimeString)
+	{
+		if (DateTime.TryParse(uploadTimeString, out var dateTime))
+		{
+			return dateTime.ToString("dd.MM.yyyy HH:mm:ss");
+		}
+		return "";
+	}
+
+	private void HandleModalClose()
+	{
+		NewPassword = null;
+	}
+
+	private void GoToMessages()
+	{
+		if (AnswerUpload != null)
+			Nav.NavigateTo($"/messages/session/{AnswerUpload.SessionID}");
+	}
+
+	private void GoToSessionCharts()
+	{
+		if (AnswerUpload != null)
+			Nav.NavigateTo($"/charts/session/{AnswerUpload.SessionID}", forceLoad: true);
+	}
+
+	private void GoToUsersCharts()
+	{
+		if (AnswerUpload != null)
+			Nav.NavigateTo($"/user-analysis/session/{AnswerUpload.SessionID}", forceLoad: true);
+	}
+}

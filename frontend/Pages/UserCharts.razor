@@ -1,0 +1,196 @@
+﻿@page "/user-analysis/session/{SessionId:int}"
+@using Blazor_chat_analysis.Components
+@inject ApiService ApiService
+@inject NavigationManager Nav
+
+<PageTitle>Аналіз розмовників</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <h2>Аналіз розмовників</h2>
+    <div>
+        <button class="btn btn-primary me-2" @onclick="@(() => Nav.NavigateTo("/"))">
+            Завантажити інший файл
+        </button>
+        <button class="btn btn-info" @onclick="@(() => Nav.NavigateTo($"/messages/session/{SessionId}"))">
+            Повідомлення сесії
+        </button>
+        <button class="btn btn-info" @onclick="@(() => Nav.NavigateTo($"/charts/session/{SessionId}", forceLoad: true))">
+            Перейти до графіків
+        </button>
+    </div>
+</div>
+<br />
+
+@if (IsLoading)
+{
+    <p>Завантаження...</p>
+}
+else if (Users == null || Users.Count == 0)
+{
+    <p>Немає даних для аналізу.</p>
+}
+else
+{
+    <div class="mb-4">
+        <h4>Статистика по сесії</h4>
+        <ListGroup>
+            <ListGroupItem>
+                <strong>Найактивніший:</strong> @MostActive?.Name
+            </ListGroupItem>
+            <ListGroupItem>
+                <strong>Найбільш позитивний:</strong> @MostPositive?.Name
+            </ListGroupItem>
+            <ListGroupItem>
+                <strong>Найбільш негативний:</strong> @MostNegative?.Name
+            </ListGroupItem>
+        </ListGroup>
+    </div>
+
+
+    @foreach (var user in Users)
+    {
+        <Card Class="mb-5">
+            <CardHeader>
+                <h5>@user.Name</h5>
+            </CardHeader>
+            <CardBody>
+
+                <div class="row">
+                    <div class="col-md-6 mb-4">
+                        <p><b>Кількість повідомлень:</b> @user.MessageCount</p>
+                        <p><b>Середня кількість повідомлень/день:</b> @user.AvgMessagesPerDay</p>
+                        <p><b>Середній сентимент:</b> @user.AvgSentiment.ToString("0.00")</p>
+                        <p><b>Кількість слів:</b> @user.WordCount</p>
+
+                        <div class="mt-4 p-3 border rounded bg-light">
+                            <h5>Додатково</h5>
+                            <p class="mb-1">
+                                <span class="badge bg-success me-2">Максимальний сентимент</span>
+                                <strong>@user.MaxSentiment.Value.ToString("0.00")</strong>
+                                (@user.MaxSentiment.Date.ToString("dd.MM.yyyy"))
+                            </p>
+                            <p>
+                                <span class="badge bg-danger me-2">Мінімальний сентимент</span>
+                                <strong>@user.MinSentiment.Value.ToString("0.00")</strong>
+                                (@user.MinSentiment.Date.ToString("dd.MM.yyyy"))
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <LineChart TItem="double" Data="@GetSentimentChartData(user.SentimentOverTime)" Options="SentimentChartOptions" />
+
+                        <h6 class="mt-3">Кольорова палітра емоційності</h6>
+                        <ColorPalette Colors="user.SentimentColors" />
+
+                        <div class="custom-pie-chart mt-3">
+                            <PieChart TItem="int" Data="@GetPieChartData(user.SentimentDistribution)" />
+                        </div>
+                    </div>
+                </div>
+
+
+                <h6 class="mt-4">Найчастіші слова</h6>
+                <DataGrid TItem="WordStat" Data="@user.MostUsedWords" ShowPager="false">
+                    <DataGridColumn Field="@nameof(WordStat.Word)" Caption="Слово" />
+                    <DataGridColumn Field="@nameof(WordStat.Count)" Caption="Кількість" />
+                    <DataGridColumn Field="@nameof(WordStat.Category)" Caption="Категорія" />
+                </DataGrid>
+
+                @if (!string.IsNullOrWhiteSpace(user.LlamaSummary))
+                {
+                    <h6 class="mt-4">Висновок (LLaMA)</h6>
+                    <p><i>@user.LlamaSummary</i></p>
+                }
+
+            </CardBody>
+        </Card>
+    }
+}
+
+@code {
+    [Parameter] public int SessionId { get; set; }
+
+    private bool IsLoading = true;
+
+    private List<UserAnalysisDto> Users = new();
+    private UserBasicDto MostActive, MostPositive, MostNegative;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var (isSuccess, data) = await ApiService.GetUserAnalysisAsync(SessionId);
+
+        if (isSuccess && data != null)
+        {
+            Users = data.Users;
+            MostActive = data.MostActive;
+            MostPositive = data.MostPositive;
+            MostNegative = data.MostNegative;
+        }
+        else
+        {
+            // Обробка помилки або порожніх даних
+            Users = new List<UserAnalysisDto>();
+        }
+
+        IsLoading = false;
+    }
+
+
+    private LineChartOptions SentimentChartOptions => new()
+    {
+        Responsive = true,
+        Plugins = new ChartPlugins
+        {
+            Legend = new ChartLegend { Display = false },
+            Title = new ChartTitle { Display = true, Text = "Сентимент по днях" }
+        }
+    };
+
+    private ChartData<double> GetSentimentChartData(List<SentimentDataPoint> points)
+    {
+        return new ChartData<double>
+        {
+            Labels = points.Select(p => (object)p.Date.ToString("yyyy-MM-dd")).ToList(),
+            Datasets = new List<ChartDataset<double>>
+            {
+                new LineChartDataset<double>
+                {
+                    Data = points.Select(p => p.Value).ToList(),
+                    Label = "Сентимент",
+                    BackgroundColor = "rgba(75, 192, 192, 0.2)",
+                    BorderColor = "rgba(75, 192, 192, 1)",
+                    Fill = false
+                }
+            }
+        };
+    }
+
+    private ChartData<int> GetPieChartData(List<SentimentCategoryPoint> points)
+    {
+        var ordered = points.OrderBy(p =>
+            p.Category switch
+            {
+                "neutral" => 0,
+                "negative" => 1,
+                "positive" => 2,
+                _ => 3
+            }).ToList();
+
+        return new ChartData<int>
+        {
+            Labels = ordered.Select(p => (object)p.Category).ToList(),
+            Datasets = new List<ChartDataset<int>>
+            {
+                new PieChartDataset<int>
+                {
+                    Data = ordered.Select(p => p.Count).ToList(),
+                    BackgroundColor = new List<string> { "#9e9e9e", "#f44336", "#4caf50" },
+                    Label = "Категорії"
+                }
+            }
+        };
+    }
+    
+
+}
